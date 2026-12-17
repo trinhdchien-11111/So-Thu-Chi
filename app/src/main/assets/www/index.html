@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="description" content="Sổ ghi chép thu nhập và chi tiêu hằng ngày, xuất ra Excel">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Sổ Thu Chi">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <title>Sổ Thu Chi</title>
+</head>
+<body>
+  <header class="topbar">
+    <button class="icon-btn" id="prevMonth" aria-label="Tháng trước">‹</button>
+    <button class="month-label" id="monthLabel" aria-label="Chọn tháng">Tháng 12/2026</button>
+    <button class="icon-btn" id="nextMonth" aria-label="Tháng sau">›</button>
+    <input type="month" id="monthPicker" class="hidden-input" aria-hidden="true" tabindex="-1">
+  </header>
+
+  <main>
+    <!-- ===== TAB SỔ THU CHI ===== -->
+    <section id="tab-home" class="tab active">
+      <div class="summary-card">
+        <div class="sum-balance">
+          <span>Còn lại trong tháng</span>
+          <strong id="sumBalance">0 đ</strong>
+        </div>
+        <div class="sum-row">
+          <div class="sum-item thu"><span>▲ Thu nhập</span><b id="sumThu">0 đ</b></div>
+          <div class="sum-item chi"><span>▼ Chi tiêu</span><b id="sumChi">0 đ</b></div>
+        </div>
+        <div class="progress-wrap" id="spendWrap">
+          <div class="progress-label"><span>Tỷ lệ chi / thu</span><span id="spendPct">0%</span></div>
+          <div class="progress"><div class="progress-bar" id="spendBar"></div></div>
+        </div>
+      </div>
+
+      <div id="limitCard"></div>
+
+      <div class="filter-row">
+        <input type="search" id="searchBox" placeholder="🔍 Tìm ghi chú, danh mục, số tiền...">
+        <select id="typeFilter" aria-label="Lọc loại">
+          <option value="all">Tất cả</option>
+          <option value="thu">Thu</option>
+          <option value="chi">Chi</option>
+        </select>
+        <select id="scopeFilter" aria-label="Phạm vi tìm">
+          <option value="month">Tháng này</option>
+          <option value="all">Mọi tháng</option>
+        </select>
+      </div>
+      <div class="cat-chips" id="catChips" aria-label="Lọc theo danh mục"></div>
+      <div class="filter-info" id="filterInfo" hidden></div>
+
+      <div id="txList"></div>
+    </section>
+
+    <!-- ===== TAB THỐNG KÊ ===== -->
+    <section id="tab-stats" class="tab">
+      <div class="card">
+        <div class="segmented" id="statTypeSeg">
+          <button data-type="chi" class="active">Chi tiêu</button>
+          <button data-type="thu">Thu nhập</button>
+        </div>
+        <h3 class="card-title" id="donutTitle">Cơ cấu chi tiêu theo danh mục</h3>
+        <div class="donut-wrap">
+          <div class="donut" id="donut"><div class="donut-hole"><small>Tổng</small><b id="donutTotal">0 đ</b></div></div>
+        </div>
+        <div id="catBreakdown"></div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Thu – chi 6 tháng gần nhất <small>(đơn vị: đồng)</small></h3>
+        <div class="legend"><span class="dot thu"></span>Thu nhập <span class="dot chi"></span>Chi tiêu</div>
+        <div class="bars" id="monthBars"></div>
+        <table class="mini-table" id="monthTable"></table>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Chi tiêu theo ngày trong tháng <small>(đơn vị: đồng)</small></h3>
+        <div class="day-bars" id="dayBars"></div>
+        <p class="hint" id="dayHint"></p>
+      </div>
+    </section>
+
+    <!-- ===== TAB CÀI ĐẶT ===== -->
+    <section id="tab-settings" class="tab">
+      <div class="card" id="limitSettings">
+        <h3 class="card-title">🎯 Hạn mức chi tiêu hằng tháng</h3>
+        <p class="hint">Áp dụng cho mọi tháng. Để trống hoặc 0 nếu không giới hạn. App sẽ cảnh báo khi dùng từ 80% và khi vượt hạn mức.</p>
+        <label class="limit-line total"><span>📊 Tổng chi cả tháng</span><input type="text" inputmode="numeric" class="money-input" id="limitTotal" placeholder="Không giới hạn"></label>
+        <div id="limitCats"></div>
+        <p class="hint" id="limitSumInfo"></p>
+        <button class="btn primary block" id="saveLimits">Lưu hạn mức</button>
+      </div>
+      <div class="card">
+        <h3 class="card-title">📊 Xuất ra Excel</h3>
+        <p class="hint">File Excel gồm các trang: <b>Giao dịch</b>, <b>Tổng hợp theo danh mục</b>, <b>Tổng hợp theo ngày</b>; khi xuất theo tháng có thêm trang <b>Hạn mức</b>.</p>
+        <button class="btn primary block" id="exportMonth">Xuất Excel tháng đang xem</button>
+        <div class="range-row">
+          <label>Từ ngày<input type="date" id="exportFrom"></label>
+          <label>Đến ngày<input type="date" id="exportTo"></label>
+        </div>
+        <button class="btn outline block" id="exportRange">Xuất Excel theo khoảng ngày</button>
+        <button class="btn outline block" id="exportAll">Xuất Excel toàn bộ dữ liệu</button>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">🏷️ Danh mục</h3>
+        <div class="segmented" id="catTypeSeg">
+          <button data-type="chi" class="active">Chi tiêu</button>
+          <button data-type="thu">Thu nhập</button>
+        </div>
+        <div class="cat-manage" id="catManage"></div>
+        <div class="add-cat">
+          <input type="text" id="newCatIcon" maxlength="4" placeholder="😀" aria-label="Biểu tượng">
+          <input type="text" id="newCatName" maxlength="30" placeholder="Tên danh mục mới">
+          <button class="btn primary" id="addCatBtn">Thêm</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">💾 Sao lưu dữ liệu</h3>
+        <p class="hint">Dữ liệu chỉ lưu trên điện thoại này. Nên sao lưu định kỳ để tránh mất dữ liệu khi xóa trình duyệt hoặc đổi máy.</p>
+        <button class="btn outline block" id="backupBtn">Tải file sao lưu (.json)</button>
+        <button class="btn outline block" id="restoreBtn">Khôi phục từ file sao lưu</button>
+        <input type="file" id="restoreFile" accept=".json,application/json" hidden>
+        <button class="btn danger block" id="clearBtn">Xóa toàn bộ dữ liệu</button>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">📱 Cài lên màn hình chính</h3>
+        <button class="btn primary block" id="installBtn" hidden>Cài đặt ứng dụng</button>
+        <ul class="hint list">
+          <li><b>Android (Chrome):</b> bấm menu ⋮ → <i>Thêm vào màn hình chính</i> / <i>Cài đặt ứng dụng</i>.</li>
+          <li><b>iPhone (Safari):</b> bấm nút Chia sẻ ⬆️ → <i>Thêm vào MH chính</i>.</li>
+        </ul>
+        <p class="hint" id="statsInfo"></p>
+      </div>
+    </section>
+  </main>
+
+  <button class="fab" id="fab" aria-label="Thêm giao dịch">＋</button>
+
+  <nav class="bottom-nav">
+    <button data-tab="home" class="active"><span>📒</span>Sổ thu chi</button>
+    <button data-tab="stats"><span>📈</span>Thống kê</button>
+    <button data-tab="settings"><span>⚙️</span>Xuất & Cài đặt</button>
+  </nav>
+
+  <!-- ===== BẢNG NHẬP GIAO DỊCH ===== -->
+  <div class="sheet-backdrop" id="sheetBackdrop"></div>
+  <div class="sheet" id="txSheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <h2 id="sheetTitle">Thêm giao dịch</h2>
+      <button class="icon-btn dark" id="closeSheet" aria-label="Đóng">✕</button>
+    </div>
+    <form id="txForm" autocomplete="off">
+      <div class="segmented big" id="formTypeSeg">
+        <button type="button" data-type="chi" class="active">Khoản chi</button>
+        <button type="button" data-type="thu">Khoản thu</button>
+      </div>
+      <label class="amount-label">Số tiền (đồng)
+        <input type="text" inputmode="numeric" id="amountInput" placeholder="0" required>
+      </label>
+      <div class="quick-amounts" id="quickAmounts"></div>
+      <div class="field-label">Danh mục</div>
+      <div class="cat-grid" id="catGrid"></div>
+      <div class="two-col">
+        <label>Ngày<input type="date" id="dateInput" required></label>
+        <label>Ghi chú<input type="text" id="noteInput" maxlength="120" placeholder="VD: ăn trưa"></label>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn danger" id="deleteTx" hidden>Xóa</button>
+        <button type="submit" class="btn primary grow" id="saveTx">Lưu</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="xlsx-writer.js"></script>
+  <script src="export-excel.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

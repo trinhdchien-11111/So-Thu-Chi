@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.SoThuChi" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">#0F766E</item>
+        <item name="colorPrimaryDark">#0F766E</item>
+        <item name="colorAccent">#0F766E</item>
+        <item name="android:statusBarColor">#0F766E</item>
+        <item name="android:windowBackground">#F1F5F9</item>
+    </style>
+</resources>
