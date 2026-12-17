@@ -1,0 +1,38 @@
+name: Dong goi file APK So Thu Chi
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Tai ma nguon
+        uses: actions/checkout@v4
+
+      - name: Cai dat Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Cai dat Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Bien dich file APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Doi ten thanh SoThuChi.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk SoThuChi.apk
+
+      - name: Xuat file SoThuChi.apk de tai ve
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoThuChi-APK
+          path: SoThuChi.apk
+          retention-days: 90
