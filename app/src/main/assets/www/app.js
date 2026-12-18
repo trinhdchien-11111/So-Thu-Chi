@@ -6,6 +6,7 @@
   const KEY_TX = 'sothuchi.tx.v1';
   const KEY_CATS = 'sothuchi.cats.v2';   // v2: bộ danh mục mới theo yêu cầu
   const KEY_LIMITS = 'sothuchi.limits.v1';
+  const KEY_PASS = 'sothuchi.pass.v1';
 
   const DEFAULT_CATS = {
     chi: [
@@ -32,6 +33,33 @@
   let cats = loadJSON(KEY_CATS, null) || defaultCats();
   // Hạn mức chi tiêu hằng tháng: total = tổng cả tháng, cats = { 'Tên mục': số tiền }
   let limits = normLimits(loadJSON(KEY_LIMITS, null));
+  let passData = loadJSON(KEY_PASS, null);
+  const hasPassword = () => !!(passData && passData.hash && passData.salt);
+
+  function savePass() {
+    try {
+      if (passData) localStorage.setItem(KEY_PASS, JSON.stringify(passData));
+      else localStorage.removeItem(KEY_PASS);
+    } catch { /* bỏ qua */ }
+  }
+
+  // Băm mật khẩu an toàn (dùng SHA-256 của trình duyệt; fallback nhẹ nếu chạy file://)
+  async function hashPassword(pw, salt) {
+    const raw = `${salt}:${pw}:sothuchi-v1`;
+    if (window.crypto && crypto.subtle) {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+      return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+  }
 
   function normLimits(l) {
     const out = { total: 0, cats: {} };
@@ -100,6 +128,9 @@
   let selectedCat = null;
   let editingId = null;
   let catFilter = '';
+  let filterPeriod = 'this_month'; // 'this_month' | 'prev_month' | 'custom'
+  let filterFrom = `${viewMonth}-01`;
+  let filterTo = `${viewMonth}-${pad(daysInMonth(viewMonth))}`;
   let limitExpanded = false;
   let statPeriod = 'month'; // 'month' | 'months' | 'year' | 'custom'
   let statMonths = 6;
@@ -178,22 +209,126 @@
     return msgs.join('\n');
   }
 
-  // ================== LỌC THEO DANH MỤC ==================
+  // ================== HIỂN THỊ DANH SÁCH GIAO DỊCH ==================
+  function renderTxGroups(items, showYear) {
+    const groups = new Map();
+    [...items].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (b.created || 0) - (a.created || 0))
+      .forEach(t => { if (!groups.has(t.date)) groups.set(t.date, []); groups.get(t.date).push(t); });
+
+    const today = todayISO();
+    const yd = new Date(); yd.setDate(yd.getDate() - 1);
+    const yesterday = `${yd.getFullYear()}-${pad(yd.getMonth() + 1)}-${pad(yd.getDate())}`;
+
+    let html = '';
+    for (const [date, arr] of groups) {
+      const [y, m, d] = date.split('-').map(Number);
+      const wd = WEEKDAYS[new Date(y, m - 1, d).getDay()];
+      const label = date === today ? 'Hôm nay' : date === yesterday ? 'Hôm qua' : wd;
+      const ds = sumOf(arr);
+      const yr = showYear ? `/${y}` : '';
+      html += `<div class="day-group"><div class="day-head"><div><b>${label}</b> · ${pad(d)}/${pad(m)}${yr}</div><div class="day-sum">`
+        + (ds.thu ? `<span class="thu-text">+${num(ds.thu)}</span>` : '')
+        + (ds.chi ? `<span class="chi-text">−${num(ds.chi)}</span>` : '')
+        + `</div></div>`;
+      for (const t of arr) {
+        html += `<button class="tx" data-id="${t.id}">
+          <div class="tx-icon ${t.type}">${esc(t.icon || '📦')}</div>
+          <div class="tx-main"><div class="tx-cat">${esc(t.cat)}</div>${t.note ? `<div class="tx-note">${esc(t.note)}</div>` : ''}</div>
+          <div class="tx-amt ${t.type}-text">${t.type === 'thu' ? '+' : '−'}${num(t.amount)}</div>
+        </button>`;
+      }
+      html += `</div>`;
+    }
+    return html;
+  }
+
+  // ================== LỌC THEO MỤC (TRONG TAB THỐNG KÊ) ==================
   function renderCatChips(tf) {
     const names = [];
     const push = (n) => { if (!names.includes(n)) names.push(n); };
     const types = tf === 'all' ? ['chi', 'thu'] : [tf];
     types.forEach(ty => {
       cats[ty].forEach(c => push(c.name));
-      txs.forEach(t => { if (t.type === ty) push(t.cat); }); // cả mục cũ đã xóa nhưng còn giao dịch
+      txs.forEach(t => { if (t.type === ty) push(t.cat); });
     });
     if (catFilter && !names.includes(catFilter)) catFilter = '';
     $('#catChips').innerHTML = `<button class="fchip ${catFilter ? '' : 'active'}" data-cat="">Tất cả mục</button>`
       + names.map(n => `<button class="fchip ${n === catFilter ? 'active' : ''}" data-cat="${esc(n)}">${esc(catIcon(n))} ${esc(n)}</button>`).join('');
   }
+
+  function getFilterRange() {
+    const curYm = monthOf(todayISO());
+    if (filterPeriod === 'this_month') {
+      const nd = daysInMonth(curYm);
+      return { from: `${curYm}-01`, to: `${curYm}-${pad(nd)}`, ym: curYm, label: `Tháng này (${monthText(curYm)})` };
+    }
+    if (filterPeriod === 'prev_month') {
+      const prevYm = shiftMonth(curYm, -1);
+      const nd = daysInMonth(prevYm);
+      return { from: `${prevYm}-01`, to: `${prevYm}-${pad(nd)}`, ym: prevYm, label: `Tháng trước (${monthText(prevYm)})` };
+    }
+    let from = filterFrom || `${curYm}-01`;
+    let to = filterTo || `${curYm}-${pad(daysInMonth(curYm))}`;
+    if (from > to) { const tmp = from; from = to; to = tmp; }
+    return { from, to, ym: null, label: `${fmtDate(from)} – ${fmtDate(to)}` };
+  }
+
+  function renderStatFilter() {
+    $$('#filterPeriodSeg button').forEach(b => b.classList.toggle('active', b.dataset.fp === filterPeriod));
+    $('#filterCustomRange').hidden = filterPeriod !== 'custom';
+    if (!$('#filterFrom').value) $('#filterFrom').value = filterFrom;
+    if (!$('#filterTo').value) $('#filterTo').value = filterTo;
+
+    const range = getFilterRange();
+    $('#filterRangeText').textContent = range.label;
+
+    const q = $('#searchBox').value.trim().toLowerCase();
+    const qDigits = q.replace(/\D/g, '');
+    const tf = $('#typeFilter').value;
+    renderCatChips(tf);
+    const cf = catFilter;
+
+    const inRange = txs.filter(t => t.date >= range.from && t.date <= range.to);
+    const filtered = inRange.filter(t =>
+      (tf === 'all' || t.type === tf) &&
+      (!cf || t.cat === cf) &&
+      (!q || t.cat.toLowerCase().includes(q) || (t.note || '').toLowerCase().includes(q) || (qDigits.length >= 3 && String(t.amount).includes(qDigits))));
+
+    const hasActive = !!(q || tf !== 'all' || cf || filterPeriod !== 'this_month');
+    $('#clearFilter').hidden = !hasActive;
+
+    const fs = sumOf(filtered);
+    let limitTxt = '';
+    if (cf && range.ym && limits.cats[cf]) {
+      const lim = limits.cats[cf];
+      const left = lim - fs.chi;
+      limitTxt = `<div class="fi-lim">Hạn mức ${money(lim)} · ${left >= 0 ? `còn <b class="thu-text">${money(left)}</b>` : `vượt <b class="chi-text">${money(-left)}</b>`}</div>`;
+    }
+    const labelParts = [];
+    if (cf) labelParts.push(`<b>${esc(catIcon(cf))} ${esc(cf)}</b>`);
+    if (tf !== 'all') labelParts.push(tf === 'thu' ? 'Khoản thu' : 'Khoản chi');
+    if (q) labelParts.push(`“${esc(q)}”`);
+    $('#filterInfo').innerHTML = `<div class="fi-main">
+      <div>${labelParts.length ? labelParts.join(' · ') + ' — ' : ''}<b>${filtered.length}</b> giao dịch</div>
+      <div>`
+      + (fs.thu ? `Thu <b class="thu-text">${money(fs.thu)}</b>` : '')
+      + (fs.thu && fs.chi ? ' · ' : '')
+      + (fs.chi ? `Chi <b class="chi-text">${money(fs.chi)}</b>` : '')
+      + (!fs.thu && !fs.chi ? '<span style="color:var(--muted)">Chưa có phát sinh</span>' : '')
+      + `</div>${limitTxt}</div>`;
+
+    const box = $('#filteredTxList');
+    if (!filtered.length) {
+      box.innerHTML = `<div class="empty compact"><span class="big">🔎</span>Không có giao dịch phù hợp trong kỳ đang lọc.</div>`;
+      return;
+    }
+    const multiYear = range.from.slice(0, 4) !== range.to.slice(0, 4);
+    box.innerHTML = renderTxGroups(filtered, multiYear);
+  }
+
   function setCatFilter(name) {
     catFilter = name || '';
-    renderHome();
+    renderStatFilter();
     const a = $('#catChips .fchip.active');
     if (a) a.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
@@ -215,79 +350,12 @@
 
     renderLimitCard();
 
-    const q = $('#searchBox').value.trim().toLowerCase();
-    const qDigits = q.replace(/\D/g, '');
-    const tf = $('#typeFilter').value;
-    const scope = $('#scopeFilter').value;
-    renderCatChips(tf);
-    const cf = catFilter;
-    const base = scope === 'all' ? txs : list;
-    const filtered = base.filter(t =>
-      (tf === 'all' || t.type === tf) &&
-      (!cf || t.cat === cf) &&
-      (!q || t.cat.toLowerCase().includes(q) || (t.note || '').toLowerCase().includes(q) || (qDigits.length >= 3 && String(t.amount).includes(qDigits))));
-
-    // Thanh tóm tắt kết quả lọc
-    const info = $('#filterInfo');
-    const filtering = q || tf !== 'all' || cf || scope === 'all';
-    info.hidden = !filtering;
-    if (filtering) {
-      const fs = sumOf(filtered);
-      const parts = [];
-      if (cf) parts.push(`mục <b>${esc(cf)}</b>`);
-      if (tf !== 'all') parts.push(tf === 'thu' ? 'khoản thu' : 'khoản chi');
-      if (q) parts.push(`từ khóa “${esc(q)}”`);
-      parts.push(scope === 'all' ? 'mọi tháng' : monthText(viewMonth).toLowerCase());
-      let limitTxt = '';
-      if (cf && scope !== 'all' && limits.cats[cf]) {
-        const lim = limits.cats[cf];
-        const left = lim - fs.chi;
-        limitTxt = `<div>Hạn mức ${money(lim)} · ${left >= 0 ? `còn lại <b class="thu-text">${money(left)}</b>` : `vượt <b class="chi-text">${money(-left)}</b>`}</div>`;
-      }
-      info.innerHTML = `<div class="fi-main"><div>🔎 Lọc theo ${parts.join(' · ')}</div>
-        <div><b>${filtered.length}</b> giao dịch`
-        + (fs.thu ? ` · Thu <b class="thu-text">${money(fs.thu)}</b>` : '')
-        + (fs.chi ? ` · Chi <b class="chi-text">${money(fs.chi)}</b>` : '')
-        + `</div>${limitTxt}</div><button class="fi-clear" id="clearFilter">Bỏ lọc</button>`;
-    }
-
     const box = $('#txList');
-    if (!filtered.length) {
-      box.innerHTML = (base.length || filtering)
-        ? `<div class="empty"><span class="big">🔎</span>Không tìm thấy giao dịch phù hợp.</div>`
-        : `<div class="empty"><span class="big">📝</span>Chưa có giao dịch nào trong ${monthText(viewMonth).toLowerCase()}.<br>Bấm nút <b>＋</b> để ghi khoản thu hoặc chi đầu tiên.</div>`;
+    if (!list.length) {
+      box.innerHTML = `<div class="empty"><span class="big">📝</span>Chưa có giao dịch nào trong ${monthText(viewMonth).toLowerCase()}.<br>Bấm nút <b>＋</b> để ghi khoản thu hoặc chi đầu tiên.</div>`;
       return;
     }
-
-    const groups = new Map();
-    filtered.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (b.created || 0) - (a.created || 0))
-      .forEach(t => { if (!groups.has(t.date)) groups.set(t.date, []); groups.get(t.date).push(t); });
-
-    const today = todayISO();
-    const yd = new Date(); yd.setDate(yd.getDate() - 1);
-    const yesterday = `${yd.getFullYear()}-${pad(yd.getMonth() + 1)}-${pad(yd.getDate())}`;
-
-    let html = '';
-    for (const [date, items] of groups) {
-      const [y, m, d] = date.split('-').map(Number);
-      const wd = WEEKDAYS[new Date(y, m - 1, d).getDay()];
-      const label = date === today ? 'Hôm nay' : date === yesterday ? 'Hôm qua' : wd;
-      const ds = sumOf(items);
-      const showYear = scope === 'all' ? `/${y}` : '';
-      html += `<div class="day-group"><div class="day-head"><div><b>${label}</b> · ${pad(d)}/${pad(m)}${showYear}</div><div class="day-sum">`
-        + (ds.thu ? `<span class="thu-text">+${num(ds.thu)}</span>` : '')
-        + (ds.chi ? `<span class="chi-text">−${num(ds.chi)}</span>` : '')
-        + `</div></div>`;
-      for (const t of items) {
-        html += `<button class="tx" data-id="${t.id}">
-          <div class="tx-icon ${t.type}">${esc(t.icon || '📦')}</div>
-          <div class="tx-main"><div class="tx-cat">${esc(t.cat)}</div>${t.note ? `<div class="tx-note">${esc(t.note)}</div>` : ''}</div>
-          <div class="tx-amt ${t.type}-text">${t.type === 'thu' ? '+' : '−'}${num(t.amount)}</div>
-        </button>`;
-      }
-      html += `</div>`;
-    }
-    box.innerHTML = html;
+    box.innerHTML = renderTxGroups(list, false);
   }
 
   // ================== TAB THỐNG KÊ ==================
@@ -590,6 +658,8 @@
           <div class="val">${num(v.amount)}<small>${p.toFixed(1).replace('.', ',')}%</small></div></button>`;
       }).join('')
       : `<p class="hint center">Chưa có dữ liệu ${statType === 'chi' ? 'chi tiêu' : 'thu nhập'} trong kỳ này.</p>`;
+
+    renderStatFilter();
   }
 
   // ================== TAB CÀI ĐẶT ==================
@@ -624,6 +694,106 @@
     $('#exportMonth').textContent = `Xuất Excel ${monthText(viewMonth).toLowerCase()}`;
     const s = sumOf(txs);
     $('#statsInfo').innerHTML = `Đang lưu <b>${txs.length}</b> giao dịch · Tổng thu ${money(s.thu)} · Tổng chi ${money(s.chi)}.`;
+
+    // Trạng thái mật khẩu bảo vệ
+    const on = hasPassword();
+    $('#passBadge').hidden = !on;
+    $('#passStatusText').textContent = on ? 'Đang bật' : 'Chưa bật';
+    $('#passStatusText').classList.toggle('on', on);
+    $('#passActions').innerHTML = on
+      ? `<div class="pw-btn-row"><button class="btn outline grow" id="changePassBtn">🔑 Đổi mật khẩu</button><button class="btn danger grow" id="removePassBtn">🔓 Tắt mật khẩu</button></div>`
+      : `<button class="btn primary block" id="setPassBtn">🔒 Đặt mật khẩu bảo vệ</button>`;
+  }
+
+  // ================== HỘP THOẠI MẬT KHẨU ==================
+  let passModalState = null; // { mode: 'verify'|'set'|'change'|'remove', onPass?: fn }
+
+  function openPassModal(mode, desc, onPass) {
+    passModalState = { mode, onPass };
+    const titles = {
+      verify: '🔒 Nhập mật khẩu',
+      set: '🔒 Đặt mật khẩu bảo vệ',
+      change: '🔑 Đổi mật khẩu',
+      remove: '🔓 Tắt mật khẩu bảo vệ'
+    };
+    $('#passModalTitle').textContent = titles[mode] || 'Mật khẩu';
+    $('#passModalDesc').textContent = desc || '';
+    $('#passModalDesc').hidden = !desc;
+    $('#pwOldWrap').hidden = !(mode === 'change' || mode === 'remove');
+    $('#pwNewWrap').hidden = mode === 'remove';
+    $('#pwConfirmWrap').hidden = !(mode === 'set' || mode === 'change');
+    $('#pwNewLabel').textContent = mode === 'verify' ? 'Mật khẩu' : 'Mật khẩu mới';
+    $('#pwNew').placeholder = mode === 'verify' ? 'Nhập mật khẩu của bạn' : 'Tối thiểu 4 ký tự';
+    $('#pwOld').value = ''; $('#pwNew').value = ''; $('#pwConfirm').value = '';
+    ['#pwOld', '#pwNew', '#pwConfirm'].forEach(sel => { $(sel).type = 'password'; });
+    $('#passErr').hidden = true;
+    $('#passBackdrop').classList.add('show');
+    $('#passModal').classList.add('show');
+    setTimeout(() => {
+      const first = (mode === 'change' || mode === 'remove') ? $('#pwOld') : $('#pwNew');
+      first && first.focus();
+    }, 200);
+  }
+
+  function closePassModal() {
+    $('#passBackdrop').classList.remove('show');
+    $('#passModal').classList.remove('show');
+    passModalState = null;
+    document.activeElement && document.activeElement.blur();
+  }
+
+  function showPassErr(msg) {
+    const el = $('#passErr');
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  function requirePassword(actionLabel, callback) {
+    if (!hasPassword()) { callback(); return; }
+    openPassModal('verify', `Nhập mật khẩu để ${actionLabel}.`, callback);
+  }
+
+  async function submitPassForm(e) {
+    e.preventDefault();
+    if (!passModalState) return;
+    const { mode, onPass } = passModalState;
+    const oldVal = $('#pwOld').value;
+    const newVal = $('#pwNew').value;
+    const cfVal = $('#pwConfirm').value;
+
+    if (mode === 'verify') {
+      if (!newVal) { showPassErr('Vui lòng nhập mật khẩu'); return; }
+      const h = await hashPassword(newVal, passData.salt);
+      if (h !== passData.hash) { showPassErr('Mật khẩu không đúng, vui lòng thử lại'); $('#pwNew').select(); return; }
+      const fn = onPass;
+      closePassModal();
+      if (fn) fn();
+      return;
+    }
+
+    if (mode === 'change' || mode === 'remove') {
+      if (!oldVal) { showPassErr('Vui lòng nhập mật khẩu hiện tại'); return; }
+      const h = await hashPassword(oldVal, passData.salt);
+      if (h !== passData.hash) { showPassErr('Mật khẩu hiện tại không đúng'); $('#pwOld').select(); return; }
+      if (mode === 'remove') {
+        passData = null;
+        savePass();
+        closePassModal();
+        renderSettings();
+        toast('🔓 Đã tắt mật khẩu bảo vệ');
+        return;
+      }
+    }
+
+    if (newVal.length < 4) { showPassErr('Mật khẩu mới cần ít nhất 4 ký tự'); return; }
+    if (newVal !== cfVal) { showPassErr('Mật khẩu nhập lại không khớp'); return; }
+    const salt = uid() + Math.random().toString(36).slice(2, 8);
+    const hash = await hashPassword(newVal, salt);
+    passData = { salt, hash, updatedAt: Date.now() };
+    savePass();
+    closePassModal();
+    renderSettings();
+    toast(mode === 'set' ? '🔒 Đã bật mật khẩu bảo vệ' : '🔑 Đã đổi mật khẩu thành công');
   }
 
   function renderAll() { renderHome(); renderStats(); renderSettings(); }
@@ -926,20 +1096,25 @@
   $('#monthPicker').addEventListener('change', (e) => { if (e.target.value) changeMonth(e.target.value); });
 
   $$('.bottom-nav button').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
-  $('#searchBox').addEventListener('input', renderHome);
-  $('#typeFilter').addEventListener('change', renderHome);
-  $('#scopeFilter').addEventListener('change', renderHome);
+  $('#searchBox').addEventListener('input', renderStatFilter);
+  $('#typeFilter').addEventListener('change', renderStatFilter);
+  $('#filterPeriodSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    filterPeriod = b.dataset.fp;
+    renderStatFilter();
+  });
+  $('#filterFrom').addEventListener('change', (e) => { if (e.target.value) { filterFrom = e.target.value; renderStatFilter(); } });
+  $('#filterTo').addEventListener('change', (e) => { if (e.target.value) { filterTo = e.target.value; renderStatFilter(); } });
   $('#catChips').addEventListener('click', (e) => {
     const b = e.target.closest('.fchip'); if (!b) return;
     setCatFilter(b.dataset.cat);
   });
-  $('#filterInfo').addEventListener('click', (e) => {
-    if (!e.target.closest('#clearFilter')) return;
+  $('#clearFilter').addEventListener('click', () => {
     $('#searchBox').value = '';
     $('#typeFilter').value = 'all';
-    $('#scopeFilter').value = 'month';
+    filterPeriod = 'this_month';
     catFilter = '';
-    renderHome();
+    renderStatFilter();
   });
   $('#limitCard').addEventListener('click', (e) => {
     if (e.target.closest('[data-toggle-limits]')) {
@@ -951,19 +1126,42 @@
     if (go) { switchTab(go.dataset.goto); return; }
     const row = e.target.closest('.limit-row[data-cat]');
     if (row) {
+      const curYm = monthOf(todayISO());
+      const prevYm = shiftMonth(curYm, -1);
+      if (viewMonth === curYm) filterPeriod = 'this_month';
+      else if (viewMonth === prevYm) filterPeriod = 'prev_month';
+      else {
+        filterPeriod = 'custom';
+        filterFrom = `${viewMonth}-01`;
+        filterTo = `${viewMonth}-${pad(daysInMonth(viewMonth))}`;
+        $('#filterFrom').value = filterFrom;
+        $('#filterTo').value = filterTo;
+      }
       $('#typeFilter').value = 'chi';
-      $('#scopeFilter').value = 'month';
-      setCatFilter(row.dataset.cat);
-      $('#filterInfo').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      catFilter = row.dataset.cat;
+      switchTab('stats');
+      renderStatFilter();
+      setTimeout(() => $('#statFilterCard').scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
     }
   });
   $('#catBreakdown').addEventListener('click', (e) => {
     const row = e.target.closest('.cat-row[data-cat]'); if (!row) return;
+    const ctx = getStatContext();
+    const curYm = monthOf(todayISO());
+    const prevYm = shiftMonth(curYm, -1);
+    if (ctx.period === 'month' && viewMonth === curYm) filterPeriod = 'this_month';
+    else if (ctx.period === 'month' && viewMonth === prevYm) filterPeriod = 'prev_month';
+    else {
+      filterPeriod = 'custom';
+      filterFrom = ctx.from;
+      filterTo = ctx.to;
+      $('#filterFrom').value = filterFrom;
+      $('#filterTo').value = filterTo;
+    }
     $('#typeFilter').value = row.dataset.type || 'all';
-    $('#scopeFilter').value = statPeriod === 'month' ? 'month' : 'all';
     catFilter = row.dataset.cat;
-    switchTab('home');
-    renderHome();
+    renderStatFilter();
+    $('#statFilterCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   $('#limitSettings').addEventListener('input', (e) => {
     if (!e.target.classList.contains('money-input')) return;
@@ -981,10 +1179,12 @@
     renderAll();
     toast('✅ Đã lưu hạn mức chi tiêu');
   });
-  $('#txList').addEventListener('click', (e) => {
+  const onTxClick = (e) => {
     const b = e.target.closest('.tx');
     if (b) openSheet(txs.find(t => t.id === b.dataset.id));
-  });
+  };
+  $('#txList').addEventListener('click', onTxClick);
+  $('#filteredTxList').addEventListener('click', onTxClick);
 
   $('#statPeriodSeg').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -1038,7 +1238,9 @@
   });
   $('#txForm').addEventListener('submit', submitForm);
   $('#deleteTx').addEventListener('click', deleteCurrent);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeSheet(); closePassModal(); }
+  });
 
   $('#exportMonth').addEventListener('click', exportMonth);
   $('#exportRange').addEventListener('click', exportRange);
@@ -1051,20 +1253,44 @@
       ? '📥 Thêm dữ liệu từ file Excel (.xlsx)'
       : '📥 Khôi phục (thay thế) từ Excel (.xlsx)';
   });
-  $('#importExcelBtn').addEventListener('click', () => $('#importExcelFile').click());
+  $('#importExcelBtn').addEventListener('click', () => {
+    const act = importMode === 'merge' ? 'thêm dữ liệu từ file Excel' : 'khôi phục (thay thế) dữ liệu từ file Excel';
+    requirePassword(act, () => $('#importExcelFile').click());
+  });
   $('#importExcelFile').addEventListener('change', (e) => {
     if (e.target.files[0]) importFromExcel(e.target.files[0]);
     e.target.value = '';
   });
   $('#downloadTemplateBtn').addEventListener('click', downloadTemplate);
-  $('#backupBtn').addEventListener('click', backup);
-  $('#restoreBtn').addEventListener('click', () => $('#restoreFile').click());
+  $('#backupBtn').addEventListener('click', () => requirePassword('tải file sao lưu dữ liệu', backup));
+  $('#restoreBtn').addEventListener('click', () => requirePassword('khôi phục dữ liệu từ file sao lưu', () => $('#restoreFile').click()));
   $('#restoreFile').addEventListener('change', (e) => { if (e.target.files[0]) restore(e.target.files[0]); e.target.value = ''; });
   $('#clearBtn').addEventListener('click', () => {
     if (!txs.length) { toast('Chưa có dữ liệu để xóa'); return; }
-    if (!confirm(`Xóa TOÀN BỘ ${txs.length} giao dịch? Hành động này không thể hoàn tác.`)) return;
-    if (!confirm('Bạn đã sao lưu chưa? Bấm OK để xóa vĩnh viễn.')) return;
-    txs = []; save(); renderAll(); toast('🗑️ Đã xóa toàn bộ dữ liệu');
+    requirePassword('xóa toàn bộ dữ liệu', () => {
+      if (!confirm(`Xóa TOÀN BỘ ${txs.length} giao dịch? Hành động này không thể hoàn tác.`)) return;
+      if (!confirm('Bạn đã sao lưu chưa? Bấm OK để xóa vĩnh viễn.')) return;
+      txs = []; save(); renderAll(); toast('🗑️ Đã xóa toàn bộ dữ liệu');
+    });
+  });
+
+  $('#passActions').addEventListener('click', (e) => {
+    if (e.target.closest('#setPassBtn')) {
+      openPassModal('set', 'Mật khẩu sẽ được hỏi mỗi khi Sao lưu, Nhập/Khôi phục hoặc Xóa toàn bộ dữ liệu.');
+    } else if (e.target.closest('#changePassBtn')) {
+      openPassModal('change', 'Nhập mật khẩu hiện tại và mật khẩu mới.');
+    } else if (e.target.closest('#removePassBtn')) {
+      openPassModal('remove', 'Nhập mật khẩu hiện tại để tắt khóa bảo vệ.');
+    }
+  });
+  $('#closePassModal').addEventListener('click', closePassModal);
+  $('#cancelPassModal').addEventListener('click', closePassModal);
+  $('#passBackdrop').addEventListener('click', closePassModal);
+  $('#passForm').addEventListener('submit', submitPassForm);
+  $('#passForm').addEventListener('click', (e) => {
+    const eye = e.target.closest('.pw-eye'); if (!eye) return;
+    const inp = $(`#${eye.dataset.for}`);
+    if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
   });
 
   $('#catTypeSeg').addEventListener('click', (e) => {
@@ -1118,6 +1344,7 @@
       if (ul) ul.hidden = true;
     }
     window.__handleBack = () => {
+      if ($('#passModal').classList.contains('show')) { closePassModal(); return true; }
       if ($('#txSheet').classList.contains('show')) { closeSheet(); return true; }
       if (!$('#tab-home').classList.contains('active')) { switchTab('home'); return true; }
       return false;

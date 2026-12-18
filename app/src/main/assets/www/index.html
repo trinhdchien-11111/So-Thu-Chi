@@ -43,21 +43,6 @@
 
       <div id="limitCard"></div>
 
-      <div class="filter-row">
-        <input type="search" id="searchBox" placeholder="🔍 Tìm ghi chú, danh mục, số tiền...">
-        <select id="typeFilter" aria-label="Lọc loại">
-          <option value="all">Tất cả</option>
-          <option value="thu">Thu</option>
-          <option value="chi">Chi</option>
-        </select>
-        <select id="scopeFilter" aria-label="Phạm vi tìm">
-          <option value="month">Tháng này</option>
-          <option value="all">Mọi tháng</option>
-        </select>
-      </div>
-      <div class="cat-chips" id="catChips" aria-label="Lọc theo danh mục"></div>
-      <div class="filter-info" id="filterInfo" hidden></div>
-
       <div id="txList"></div>
     </section>
 
@@ -138,6 +123,36 @@
         </div>
         <div id="catBreakdown"></div>
       </div>
+
+      <div class="card" id="statFilterCard">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">🔎 Lọc theo mục</h3>
+            <div class="card-sub" id="filterRangeText"></div>
+          </div>
+          <button type="button" class="link-btn" id="clearFilter" hidden>Bỏ lọc</button>
+        </div>
+        <div class="segmented" id="filterPeriodSeg">
+          <button type="button" data-fp="this_month" class="active">Tháng này</button>
+          <button type="button" data-fp="prev_month">Tháng trước</button>
+          <button type="button" data-fp="custom">Tùy chọn</button>
+        </div>
+        <div class="range-row compact" id="filterCustomRange" hidden>
+          <label>Từ ngày<input type="date" id="filterFrom"></label>
+          <label>Đến ngày<input type="date" id="filterTo"></label>
+        </div>
+        <div class="filter-row">
+          <input type="search" id="searchBox" placeholder="🔍 Tìm ghi chú, số tiền...">
+          <select id="typeFilter" aria-label="Lọc loại">
+            <option value="all">Tất cả</option>
+            <option value="chi">Chi</option>
+            <option value="thu">Thu</option>
+          </select>
+        </div>
+        <div class="cat-chips" id="catChips" aria-label="Lọc theo danh mục"></div>
+        <div class="filter-info" id="filterInfo"></div>
+        <div id="filteredTxList"></div>
+      </div>
     </section>
 
     <!-- ===== TAB CÀI ĐẶT ===== -->
@@ -163,7 +178,10 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title">💾 Sao lưu & Nhập dữ liệu offline</h3>
+        <div class="card-head">
+          <h3 class="card-title">💾 Sao lưu & Nhập dữ liệu offline</h3>
+          <span class="lock-badge" id="passBadge" hidden>🔒 Đã khóa</span>
+        </div>
         <p class="hint">Dữ liệu lưu ngay trên điện thoại (không cần mạng). Bạn có thể xuất ra file <b>Excel (.xlsx)</b> để lưu trữ, tự điền thêm giao dịch rồi nạp ngược lại vào app bất cứ lúc nào.</p>
         <div class="segmented" id="importModeSeg">
           <button type="button" data-mode="merge" class="active">Gộp thêm (tránh trùng)</button>
@@ -177,6 +195,15 @@
         <button class="btn outline block" id="restoreBtn">Khôi phục từ file sao lưu (.json)</button>
         <input type="file" id="restoreFile" accept=".json,application/json" hidden>
         <button class="btn danger block" id="clearBtn">Xóa toàn bộ dữ liệu</button>
+      </div>
+
+      <div class="card" id="passwordCard">
+        <div class="card-head">
+          <h3 class="card-title">🔒 Mật khẩu bảo vệ</h3>
+          <span class="lock-status" id="passStatusText">Chưa bật</span>
+        </div>
+        <p class="hint">Đặt mật khẩu để yêu cầu xác nhận trước khi <b>Sao lưu</b>, <b>Nhập / Khôi phục</b> hoặc <b>Xóa toàn bộ dữ liệu</b>.</p>
+        <div id="passActions"></div>
       </div>
 
       <div class="card">
@@ -239,6 +266,38 @@
       <div class="form-actions">
         <button type="button" class="btn danger" id="deleteTx" hidden>Xóa</button>
         <button type="submit" class="btn primary grow" id="saveTx">Lưu</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- ===== HỘP THOẠI MẬT KHẨU ===== -->
+  <div class="modal-backdrop" id="passBackdrop"></div>
+  <div class="modal" id="passModal" role="dialog" aria-modal="true" aria-labelledby="passModalTitle">
+    <div class="sheet-head">
+      <h2 id="passModalTitle">Nhập mật khẩu</h2>
+      <button type="button" class="icon-btn dark" id="closePassModal" aria-label="Đóng">✕</button>
+    </div>
+    <p class="hint tight" id="passModalDesc"></p>
+    <form id="passForm" autocomplete="off">
+      <div class="pw-group" id="pwOldWrap" hidden>
+        <label>Mật khẩu hiện tại
+          <div class="pw-field"><input type="password" id="pwOld" placeholder="Nhập mật khẩu hiện tại" autocomplete="current-password"><button type="button" class="pw-eye" data-for="pwOld" aria-label="Hiện/ẩn">👁️</button></div>
+        </label>
+      </div>
+      <div class="pw-group" id="pwNewWrap">
+        <label><span id="pwNewLabel">Mật khẩu</span>
+          <div class="pw-field"><input type="password" id="pwNew" placeholder="Tối thiểu 4 ký tự" autocomplete="new-password"><button type="button" class="pw-eye" data-for="pwNew" aria-label="Hiện/ẩn">👁️</button></div>
+        </label>
+      </div>
+      <div class="pw-group" id="pwConfirmWrap" hidden>
+        <label>Nhập lại mật khẩu mới
+          <div class="pw-field"><input type="password" id="pwConfirm" placeholder="Nhập lại mật khẩu mới" autocomplete="new-password"><button type="button" class="pw-eye" data-for="pwConfirm" aria-label="Hiện/ẩn">👁️</button></div>
+        </label>
+      </div>
+      <div class="pw-err" id="passErr" hidden></div>
+      <div class="form-actions">
+        <button type="button" class="btn outline" id="cancelPassModal">Hủy</button>
+        <button type="submit" class="btn primary grow" id="submitPassModal">Xác nhận</button>
       </div>
     </form>
   </div>
