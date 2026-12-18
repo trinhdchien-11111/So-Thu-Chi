@@ -63,41 +63,80 @@
 
     <!-- ===== TAB THỐNG KÊ ===== -->
     <section id="tab-stats" class="tab">
+      <div class="card period-card">
+        <div class="segmented" id="statPeriodSeg">
+          <button type="button" data-period="month" class="active">Tháng</button>
+          <button type="button" data-period="months">Số tháng</button>
+          <button type="button" data-period="year">Năm</button>
+          <button type="button" data-period="custom">Tùy chọn</button>
+        </div>
+
+        <div id="periodControls">
+          <div class="period-sub" id="ctrl-month">
+            <span id="periodMonthText">Đang xem: Tháng 12/2026</span>
+            <small>Dùng ‹ › ở trên để đổi tháng</small>
+          </div>
+          <div class="period-sub" id="ctrl-months" hidden>
+            <div class="preset-chips" id="monthPresets">
+              <button type="button" class="pchip" data-n="3">3 tháng</button>
+              <button type="button" class="pchip active" data-n="6">6 tháng</button>
+              <button type="button" class="pchip" data-n="12">12 tháng</button>
+            </div>
+            <label class="inline-num">Tự nhập: <input type="number" id="customMonthsInput" min="2" max="36" value="6" inputmode="numeric"> tháng</label>
+          </div>
+          <div class="period-sub year-nav" id="ctrl-year" hidden>
+            <button type="button" class="mini-btn" id="prevYear" aria-label="Năm trước">‹</button>
+            <strong id="yearLabel">Năm 2026</strong>
+            <button type="button" class="mini-btn" id="nextYear" aria-label="Năm sau">›</button>
+          </div>
+          <div class="period-sub" id="ctrl-custom" hidden>
+            <div class="range-row compact">
+              <label>Từ ngày<input type="date" id="statFrom"></label>
+              <label>Đến ngày<input type="date" id="statTo"></label>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
-        <h3 class="card-title" id="tcOverviewTitle">Biểu đồ so sánh Thu – Chi</h3>
+        <div class="card-head">
+          <div>
+            <h3 class="card-title" id="tcOverviewTitle">Tổng quan Thu – Chi</h3>
+            <div class="card-sub" id="tcPeriodRange"></div>
+          </div>
+        </div>
         <div id="thuChiOverview"></div>
       </div>
 
       <div class="card">
-        <h3 class="card-title" id="flowTitle">Diễn biến Thu – Chi lũy kế trong tháng <small>(đơn vị: đồng)</small></h3>
-        <div class="legend"><span class="dot thu"></span>Thu tích lũy <span class="dot chi"></span>Chi tích lũy</div>
-        <div class="svg-chart" id="flowChart"></div>
-        <p class="hint" id="flowHint"></p>
+        <div class="card-head">
+          <div>
+            <h3 class="card-title" id="trendTitle">Biểu đồ Thu – Chi</h3>
+            <div class="card-sub" id="trendSub">Đơn vị: đồng</div>
+          </div>
+          <div class="mini-seg" id="trendViewSeg">
+            <button type="button" data-view="chart" class="active">Biểu đồ</button>
+            <button type="button" data-view="detail">Chi tiết</button>
+          </div>
+        </div>
+        <div id="trendLegend" class="legend"><span class="dot thu"></span>Thu nhập <span class="dot chi"></span>Chi tiêu</div>
+        <div id="trendChartWrap"></div>
+        <div id="trendDetailWrap" hidden></div>
+        <p class="hint tight" id="trendHint"></p>
       </div>
 
       <div class="card">
-        <div class="segmented" id="statTypeSeg">
-          <button data-type="chi" class="active">Chi tiêu</button>
-          <button data-type="thu">Thu nhập</button>
+        <div class="card-head">
+          <h3 class="card-title" id="donutTitle">Cơ cấu theo danh mục</h3>
+          <div class="mini-seg" id="statTypeSeg">
+            <button type="button" data-type="chi" class="active">Chi</button>
+            <button type="button" data-type="thu">Thu</button>
+          </div>
         </div>
-        <h3 class="card-title" id="donutTitle">Cơ cấu chi tiêu theo danh mục</h3>
         <div class="donut-wrap">
           <div class="donut" id="donut"><div class="donut-hole"><small>Tổng</small><b id="donutTotal">0 đ</b></div></div>
         </div>
         <div id="catBreakdown"></div>
-      </div>
-
-      <div class="card">
-        <h3 class="card-title">Thu – chi 6 tháng gần nhất <small>(đơn vị: đồng)</small></h3>
-        <div class="legend"><span class="dot thu"></span>Thu nhập <span class="dot chi"></span>Chi tiêu</div>
-        <div class="bars" id="monthBars"></div>
-        <table class="mini-table" id="monthTable"></table>
-      </div>
-
-      <div class="card">
-        <h3 class="card-title">Chi tiêu theo ngày trong tháng <small>(đơn vị: đồng)</small></h3>
-        <div class="day-bars" id="dayBars"></div>
-        <p class="hint" id="dayHint"></p>
       </div>
     </section>
 

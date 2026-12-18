@@ -100,6 +100,13 @@
   let selectedCat = null;
   let editingId = null;
   let catFilter = '';
+  let limitExpanded = false;
+  let statPeriod = 'month'; // 'month' | 'months' | 'year' | 'custom'
+  let statMonths = 6;
+  let statYear = Number(viewMonth.slice(0, 4));
+  let statFrom = shiftMonth(viewMonth, -2) + '-01';
+  let statTo = `${viewMonth}-${pad(daysInMonth(viewMonth))}`;
+  let trendView = 'chart';  // 'chart' | 'detail'
 
   const txOfMonth = (ym) => txs.filter(t => monthOf(t.date) === ym);
   const catIcon = (name) => { for (const ty of ['chi', 'thu']) { const c = cats[ty].find(x => x.name === name); if (c) return c.icon; } const t = txs.find(x => x.cat === name); return t ? t.icon : '🏷️'; };
@@ -143,10 +150,14 @@
         html += `<p class="hint lc-tip">💡 Còn ${daysLeft} ngày (kể cả hôm nay): nên chi tối đa <b>${money(left / daysLeft)}</b>/ngày.</p>`;
       }
     }
-    catLimits
+    const sortedCats = catLimits
       .map(([name, lim]) => ({ name, lim, spent: map[name] || 0 }))
-      .sort((a, b) => b.spent / b.lim - a.spent / a.lim)
-      .forEach(x => { html += limitRowHtml(catIcon(x.name), x.name, x.spent, x.lim, x.name); });
+      .sort((a, b) => b.spent / b.lim - a.spent / a.lim);
+    const visible = limitExpanded ? sortedCats : sortedCats.slice(0, 2);
+    visible.forEach(x => { html += limitRowHtml(catIcon(x.name), x.name, x.spent, x.lim, x.name); });
+    if (sortedCats.length > 2) {
+      html += `<button class="expand-btn" data-toggle-limits="1">${limitExpanded ? 'Thu gọn ▴' : `Xem tất cả ${sortedCats.length} mục hạn mức ▾`}</button>`;
+    }
     box.innerHTML = html + `</div>`;
   }
   // Cảnh báo sau khi ghi một khoản chi
@@ -289,41 +300,127 @@
     return s + Math.round(a);
   }
 
-  function renderThuChiOverview(monthList) {
-    $('#tcOverviewTitle').textContent = `Biểu đồ so sánh Thu – Chi — ${monthText(viewMonth).toLowerCase()}`;
-    const s = sumOf(monthList);
-    const maxVal = Math.max(1, s.thu, s.chi, Math.abs(s.bal));
-    const thuW = s.thu ? Math.max(s.thu / maxVal * 100, 2) : 0;
-    const chiW = s.chi ? Math.max(s.chi / maxVal * 100, 2) : 0;
-    const balW = s.bal ? Math.max(Math.abs(s.bal) / maxVal * 100, 2) : 0;
-    const spendRatio = s.thu > 0 ? pctText(s.chi / s.thu * 100) : (s.chi > 0 ? 'Chưa có thu' : '0,0%');
+  function isoToUtc(iso) { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d); }
+  function utcToIso(ms) {
+    const d = new Date(ms);
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+  }
+  function diffDaysInc(from, to) { return Math.max(1, Math.round((isoToUtc(to) - isoToUtc(from)) / 86400000) + 1); }
+  function monthsBetween(fromYm, toYm) {
+    const out = [];
+    let cur = fromYm, guard = 0;
+    while (cur <= toYm && guard++ < 120) { out.push(cur); cur = shiftMonth(cur, 1); }
+    return out;
+  }
+
+  function getStatContext() {
+    const today = todayISO();
+    if (statPeriod === 'month') {
+      const nd = daysInMonth(viewMonth);
+      const from = `${viewMonth}-01`, to = `${viewMonth}-${pad(nd)}`;
+      const list = txOfMonth(viewMonth);
+      const elapsed = viewMonth === monthOf(today) ? Number(today.slice(8, 10)) : nd;
+      return {
+        period: 'month', mode: 'daily', list, from, to,
+        title: monthText(viewMonth),
+        rangeText: `01/${viewMonth.slice(5)} – ${pad(nd)}/${viewMonth.slice(5)}/${viewMonth.slice(0, 4)}`,
+        avgUnit: 'ngày', avgDiv: elapsed
+      };
+    }
+    if (statPeriod === 'months') {
+      const n = Math.max(2, Math.min(36, Math.round(Number(statMonths) || 6)));
+      const months = [];
+      for (let i = n - 1; i >= 0; i--) months.push(shiftMonth(viewMonth, -i));
+      const from = `${months[0]}-01`;
+      const last = months[months.length - 1];
+      const to = `${last}-${pad(daysInMonth(last))}`;
+      const set = new Set(months);
+      const list = txs.filter(t => set.has(monthOf(t.date)));
+      return {
+        period: 'months', mode: 'monthly', list, months, from, to,
+        title: `${n} tháng gần nhất`,
+        rangeText: `T${Number(months[0].slice(5))}/${months[0].slice(0, 4)} – T${Number(last.slice(5))}/${last.slice(0, 4)}`,
+        avgUnit: 'tháng', avgDiv: n
+      };
+    }
+    if (statPeriod === 'year') {
+      const y = String(statYear);
+      const months = Array.from({ length: 12 }, (_, i) => `${y}-${pad(i + 1)}`);
+      const list = txs.filter(t => t.date.slice(0, 4) === y);
+      const elapsedM = y === today.slice(0, 4) ? Number(today.slice(5, 7)) : 12;
+      return {
+        period: 'year', mode: 'monthly', list, months, from: `${y}-01-01`, to: `${y}-12-31`,
+        title: `Năm ${y}`,
+        rangeText: `01/01/${y} – 31/12/${y}`,
+        avgUnit: 'tháng', avgDiv: elapsedM
+      };
+    }
+    // Tùy chọn khoảng ngày
+    let from = statFrom || `${viewMonth}-01`;
+    let to = statTo || `${viewMonth}-${pad(daysInMonth(viewMonth))}`;
+    if (from > to) { const tmp = from; from = to; to = tmp; }
+    const list = txs.filter(t => t.date >= from && t.date <= to);
+    const days = diffDaysInc(from, to);
+    if (days <= 62) {
+      return {
+        period: 'custom', mode: 'daily', list, from, to,
+        title: `${days} ngày tùy chọn`,
+        rangeText: `${fmtDate(from)} – ${fmtDate(to)}`,
+        avgUnit: 'ngày', avgDiv: days
+      };
+    }
+    const months = monthsBetween(monthOf(from), monthOf(to));
+    return {
+      period: 'custom', mode: 'monthly', list, months, from, to,
+      title: `Khoảng tùy chọn (${months.length} tháng)`,
+      rangeText: `${fmtDate(from)} – ${fmtDate(to)}`,
+      avgUnit: 'tháng', avgDiv: months.length
+    };
+  }
+
+  function renderPeriodControls() {
+    $$('#statPeriodSeg button').forEach(b => b.classList.toggle('active', b.dataset.period === statPeriod));
+    ['month', 'months', 'year', 'custom'].forEach(p => {
+      const el = $(`#ctrl-${p}`);
+      if (el) el.hidden = p !== statPeriod;
+    });
+    $('#periodMonthText').textContent = `Đang xem: ${monthText(viewMonth)}`;
+    $$('#monthPresets button').forEach(b => b.classList.toggle('active', Number(b.dataset.n) === statMonths));
+    if (document.activeElement !== $('#customMonthsInput')) $('#customMonthsInput').value = statMonths;
+    $('#yearLabel').textContent = `Năm ${statYear}`;
+    if (!$('#statFrom').value) $('#statFrom').value = statFrom;
+    if (!$('#statTo').value) $('#statTo').value = statTo;
+  }
+
+  function renderStatOverview(ctx) {
+    const s = sumOf(ctx.list);
+    $('#tcOverviewTitle').textContent = `Tổng quan — ${ctx.title}`;
+    $('#tcPeriodRange').textContent = `${ctx.rangeText} · ${ctx.list.length} giao dịch`;
+    const pct = s.thu > 0 ? (s.chi / s.thu) * 100 : (s.chi > 0 ? 100 : 0);
+    const spendRatio = s.thu > 0 ? pctText(pct) : (s.chi > 0 ? 'Chưa có thu' : '0,0%');
     const saveRatio = s.thu > 0 ? pctText(s.bal / s.thu * 100) : '0,0%';
+    const avgChi = ctx.avgDiv > 0 ? s.chi / ctx.avgDiv : 0;
+
     $('#thuChiOverview').innerHTML = `
-      <div class="tc-row">
-        <div class="tc-row-head"><span>▲ Tổng thu nhập</span><b class="thu-text">${money(s.thu)}</b></div>
-        <div class="tc-track"><div class="tc-fill thu" style="width:${thuW}%"></div></div>
+      <div class="stat-kpis">
+        <div class="skpi thu"><small>Thu nhập</small><b>${money(s.thu)}</b></div>
+        <div class="skpi chi"><small>Chi tiêu</small><b>${money(s.chi)}</b></div>
+        <div class="skpi bal ${s.bal < 0 ? 'neg' : ''}"><small>${s.bal >= 0 ? 'Còn lại (Tích lũy)' : 'Thâm hụt'}</small><b>${s.bal < 0 ? '−' : '+'}${money(Math.abs(s.bal))}</b></div>
       </div>
-      <div class="tc-row">
-        <div class="tc-row-head"><span>▼ Tổng chi tiêu</span><b class="chi-text">${money(s.chi)}</b></div>
-        <div class="tc-track"><div class="tc-fill chi" style="width:${chiW}%"></div></div>
-      </div>
-      <div class="tc-row">
-        <div class="tc-row-head"><span>${s.bal >= 0 ? '💰 Còn lại (Tích lũy)' : '⚠️ Thâm hụt (Chi vượt Thu)'}</span>
-          <b class="${s.bal >= 0 ? 'thu-text' : 'chi-text'}">${s.bal < 0 ? '−' : '+'}${money(Math.abs(s.bal))}</b></div>
-        <div class="tc-track"><div class="tc-fill ${s.bal >= 0 ? 'bal' : 'neg'}" style="width:${balW}%"></div></div>
-      </div>
-      <div class="tc-kpis">
-        <div class="tc-kpi"><small>Tỷ lệ chi / thu</small><b class="${s.chi > s.thu ? 'chi-text' : ''}">${spendRatio}</b></div>
-        <div class="tc-kpi"><small>Tỷ lệ tiết kiệm</small><b class="${s.bal >= 0 ? 'thu-text' : 'chi-text'}">${saveRatio}</b></div>
+      <div class="ratio-box">
+        <div class="ratio-head"><span>Tỷ lệ chi / thu: <b>${spendRatio}</b></span><span>Tiết kiệm: <b class="${s.bal >= 0 ? 'thu-text' : 'chi-text'}">${saveRatio}</b></span></div>
+        <div class="tc-track"><div class="tc-fill ${pct > 100 ? 'neg' : pct >= 80 ? 'chi' : 'bal'}" style="width:${Math.min(pct, 100)}%"></div></div>
+        <div class="ratio-foot">Chi trung bình: <b>${money(avgChi)}/${ctx.avgUnit}</b> <small>(÷ ${ctx.avgDiv} ${ctx.avgUnit})</small></div>
       </div>`;
   }
 
-  function renderFlowChart(monthList, nd) {
-    $('#flowTitle').innerHTML = `Diễn biến Thu – Chi lũy kế — ${monthText(viewMonth).toLowerCase()} <small>(đơn vị: đồng)</small>`;
+  function renderTrendDaily(ctx) {
+    const startMs = isoToUtc(ctx.from);
+    const nd = diffDaysInc(ctx.from, ctx.to);
     const thuDay = new Array(nd).fill(0);
     const chiDay = new Array(nd).fill(0);
-    monthList.forEach(t => {
-      const idx = Number(t.date.slice(8, 10)) - 1;
+    ctx.list.forEach(t => {
+      const idx = Math.round((isoToUtc(t.date) - startMs) / 86400000);
       if (idx >= 0 && idx < nd) {
         if (t.type === 'thu') thuDay[idx] += t.amount; else chiDay[idx] += t.amount;
       }
@@ -332,19 +429,27 @@
     let aT = 0, aC = 0;
     for (let i = 0; i < nd; i++) { aT += thuDay[i]; aC += chiDay[i]; cumThu.push(aT); cumChi.push(aC); }
 
+    $('#trendTitle').textContent = trendView === 'chart' ? 'Diễn biến Thu – Chi lũy kế' : 'Chi tiết theo ngày';
+    $('#trendSub').textContent = `${ctx.rangeText} · Đơn vị: đồng`;
+    $('#trendLegend').hidden = trendView !== 'chart';
+    $('#trendLegend').innerHTML = `<span class="dot thu"></span>Thu tích lũy <span class="dot chi"></span>Chi tích lũy`;
+    $('#trendChartWrap').hidden = trendView !== 'chart';
+    $('#trendDetailWrap').hidden = trendView !== 'detail';
+
     const maxY = Math.max(aT, aC);
     if (!maxY) {
-      $('#flowChart').innerHTML = `<p class="hint" style="text-align:center;margin:18px 0">Chưa có dữ liệu thu hoặc chi trong tháng này.</p>`;
-      $('#flowHint').textContent = '';
+      $('#trendChartWrap').innerHTML = `<p class="hint center">Chưa có dữ liệu thu hoặc chi trong kỳ này.</p>`;
+      $('#trendDetailWrap').innerHTML = `<p class="hint center">Chưa có giao dịch phát sinh.</p>`;
+      $('#trendHint').textContent = '';
       return;
     }
 
+    // 1. Biểu đồ đường SVG
     const W = 360, H = 185, padL = 46, padR = 12, padT = 14, padB = 26;
     const pw = W - padL - padR, ph = H - padT - padB;
     const xOf = (i) => padL + (nd > 1 ? (i / (nd - 1)) * pw : pw / 2);
     const yOf = (v) => padT + ph - (v / maxY) * ph;
 
-    // Lưới ngang 4 mốc (0%, 33%, 66%, 100%)
     let grid = '';
     for (let k = 0; k <= 3; k++) {
       const val = (maxY * k) / 3;
@@ -352,43 +457,108 @@
       grid += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="${k ? '3,3' : ''}"/>`;
       grid += `<text x="${padL - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${shortMoney(val)}</text>`;
     }
-
-    // Mốc trục X (ngày 1, 10, 20, cuối tháng)
-    const ticks = [1, 10, 20, nd].filter((v, i, arr) => v <= nd && arr.indexOf(v) === i);
+    const tickIdxs = [...new Set([0, Math.floor((nd - 1) / 3), Math.floor((nd - 1) * 2 / 3), nd - 1])];
     let xLabels = '';
-    ticks.forEach(d => {
-      const x = xOf(d - 1);
-      xLabels += `<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#64748b">N${d}</text>`;
+    tickIdxs.forEach(i => {
+      const iso = utcToIso(startMs + i * 86400000);
+      const lbl = ctx.period === 'month' ? `N${Number(iso.slice(8, 10))}` : `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+      xLabels += `<text x="${xOf(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#64748b">${lbl}</text>`;
     });
-
     const pts = (arr) => arr.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
     const area = (arr) => `${padL},${(padT + ph).toFixed(1)} ${pts(arr)} ${xOf(nd - 1).toFixed(1)},${(padT + ph).toFixed(1)}`;
     const lastX = xOf(nd - 1).toFixed(1);
 
-    $('#flowChart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Biểu đồ đường Thu Chi lũy kế">
+    $('#trendChartWrap').innerHTML = `<div class="svg-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Biểu đồ đường Thu Chi lũy kế">
       ${grid}
-      <polygon points="${area(cumThu)}" fill="#16a34a" fill-opacity="0.12"/>
-      <polygon points="${area(cumChi)}" fill="#dc2626" fill-opacity="0.12"/>
+      <polygon points="${area(cumThu)}" fill="#16a34a" fill-opacity="0.11"/>
+      <polygon points="${area(cumChi)}" fill="#dc2626" fill-opacity="0.11"/>
       <polyline points="${pts(cumThu)}" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linejoin="round"/>
       <polyline points="${pts(cumChi)}" fill="none" stroke="#dc2626" stroke-width="2.4" stroke-linejoin="round"/>
       <circle cx="${lastX}" cy="${yOf(aT).toFixed(1)}" r="4" fill="#16a34a" stroke="#fff" stroke-width="1.5"/>
       <circle cx="${lastX}" cy="${yOf(aC).toFixed(1)}" r="4" fill="#dc2626" stroke="#fff" stroke-width="1.5"/>
       ${xLabels}
-    </svg>`;
+    </svg></div>`;
 
-    const bal = aT - aC;
-    $('#flowHint').innerHTML = bal >= 0
-      ? `Cuối kỳ đang dương <b class="thu-text">+${money(bal)}</b> (Thu ${money(aT)} · Chi ${money(aC)}).`
-      : `Chi đang vượt thu <b class="chi-text">${money(-bal)}</b> (Thu ${money(aT)} · Chi ${money(aC)}).`;
+    // 2. Chi tiết theo ngày (cột chi từng ngày + bảng các ngày có phát sinh)
+    const dmax = Math.max(1, ...chiDay);
+    const activeDays = [];
+    for (let i = nd - 1; i >= 0; i--) {
+      if (thuDay[i] || chiDay[i]) {
+        const iso = utcToIso(startMs + i * 86400000);
+        activeDays.push({ iso, thu: thuDay[i], chi: chiDay[i], bal: thuDay[i] - chiDay[i] });
+      }
+    }
+    const dayBarsHtml = `<div class="day-bars">${chiDay.map((v, i) => {
+      const iso = utcToIso(startMs + i * 86400000);
+      return `<div class="${v ? '' : 'zero'}" style="height:${v ? Math.max(v / dmax * 100, 3) : 1}%" title="${fmtDate(iso)}: Chi ${num(v)} đ"></div>`;
+    }).join('')}</div>`;
+    const tableHtml = `<table class="mini-table"><tr><th>Ngày</th><th>Thu</th><th>Chi</th><th>Còn lại</th></tr>`
+      + activeDays.map(x => `<tr><td>${x.iso.slice(8, 10)}/${x.iso.slice(5, 7)}</td><td class="thu-text">${num(x.thu)}</td><td class="chi-text">${num(x.chi)}</td><td>${x.bal < 0 ? '−' : ''}${num(Math.abs(x.bal))}</td></tr>`).join('')
+      + `<tr><th>Tổng (${activeDays.length} ngày)</th><th class="thu-text">${num(aT)}</th><th class="chi-text">${num(aC)}</th><th>${aT - aC < 0 ? '−' : ''}${num(Math.abs(aT - aC))}</th></tr></table>`;
+    $('#trendDetailWrap').innerHTML = dayBarsHtml + tableHtml;
+
+    if (aC) {
+      const maxIdx = chiDay.indexOf(Math.max(...chiDay));
+      const maxDate = fmtDate(utcToIso(startMs + maxIdx * 86400000));
+      $('#trendHint').innerHTML = `Chi nhiều nhất ngày <b>${maxDate}</b> (${money(chiDay[maxIdx])}).`;
+    } else {
+      $('#trendHint').textContent = 'Chưa có khoản chi nào trong kỳ này.';
+    }
+  }
+
+  function renderTrendMonthly(ctx) {
+    // Gom nhóm theo tháng trong đúng khoảng [ctx.from, ctx.to]
+    const ms = ctx.months.map(m => {
+      const inM = ctx.list.filter(t => monthOf(t.date) === m);
+      return { m, ...sumOf(inM) };
+    });
+    const max = Math.max(1, ...ms.map(x => Math.max(x.thu, x.chi)));
+    const tot = ms.reduce((a, x) => ({ thu: a.thu + x.thu, chi: a.chi + x.chi }), { thu: 0, chi: 0 });
+    const totBal = tot.thu - tot.chi;
+    const multiYear = new Set(ctx.months.map(m => m.slice(0, 4))).size > 1;
+
+    $('#trendTitle').textContent = trendView === 'chart' ? `Thu – Chi theo tháng (${ctx.months.length} tháng)` : 'Bảng chi tiết theo tháng';
+    $('#trendSub').textContent = `${ctx.rangeText} · Đơn vị: đồng`;
+    $('#trendLegend').hidden = trendView !== 'chart';
+    $('#trendLegend').innerHTML = `<span class="dot thu"></span>Thu nhập <span class="dot chi"></span>Chi tiêu`;
+    $('#trendChartWrap').hidden = trendView !== 'chart';
+    $('#trendDetailWrap').hidden = trendView !== 'detail';
+
+    const scrollClass = ms.length > 7 ? ' bars-scroll' : '';
+    $('#trendChartWrap').innerHTML = `<div class="bars-outer"><div class="bars${scrollClass}">${ms.map(x => {
+      const [yy, mm] = x.m.split('-');
+      const lbl = multiYear ? `T${Number(mm)}/${yy.slice(2)}` : `T${Number(mm)}`;
+      return `<div class="bar-group ${x.m === viewMonth ? 'current' : ''}">
+        <div class="b thu" style="height:${x.thu / max * 100}%" title="Thu ${num(x.thu)}">${x.thu ? `<span class="bv">${shortMoney(x.thu)}</span>` : ''}</div>
+        <div class="b chi" style="height:${x.chi / max * 100}%" title="Chi ${num(x.chi)}">${x.chi ? `<span class="bv">${shortMoney(x.chi)}</span>` : ''}</div>
+        <span class="lbl">${lbl}</span></div>`;
+    }).join('')}</div></div>`;
+    if (scrollClass) {
+      const outer = $('#trendChartWrap .bars-outer');
+      if (outer) outer.scrollLeft = outer.scrollWidth;
+    }
+
+    const avgT = tot.thu / ctx.avgDiv, avgC = tot.chi / ctx.avgDiv, avgB = avgT - avgC;
+    $('#trendDetailWrap').innerHTML = `<table class="mini-table"><tr><th>Tháng</th><th>Thu</th><th>Chi</th><th>Còn lại</th></tr>`
+      + ms.map(x => `<tr><td>${monthText(x.m).replace('Tháng ', 'T')}</td><td class="thu-text">${num(x.thu)}</td><td class="chi-text">${num(x.chi)}</td><td>${x.bal < 0 ? '−' : ''}${num(Math.abs(x.bal))}</td></tr>`).join('')
+      + `<tr><th>Tổng cộng</th><th class="thu-text">${num(tot.thu)}</th><th class="chi-text">${num(tot.chi)}</th><th>${totBal < 0 ? '−' : ''}${num(Math.abs(totBal))}</th></tr>`
+      + `<tr class="avg-row"><td>TB / tháng <small>(÷${ctx.avgDiv})</small></td><td class="thu-text">${num(avgT)}</td><td class="chi-text">${num(avgC)}</td><td>${avgB < 0 ? '−' : ''}${num(Math.abs(avgB))}</td></tr></table>`;
+
+    const peak = ms.reduce((best, x) => x.chi > best.chi ? x : best, { chi: 0, m: '' });
+    $('#trendHint').innerHTML = peak.chi
+      ? `Tháng chi nhiều nhất: <b>${monthText(peak.m).toLowerCase()}</b> (${money(peak.chi)}).`
+      : 'Chưa có dữ liệu chi tiêu trong kỳ này.';
   }
 
   function renderStats() {
-    const monthList = txOfMonth(viewMonth);
-    const nd = daysInMonth(viewMonth);
-    renderThuChiOverview(monthList);
-    renderFlowChart(monthList, nd);
+    renderPeriodControls();
+    $$('#trendViewSeg button').forEach(b => b.classList.toggle('active', b.dataset.view === trendView));
+    const ctx = getStatContext();
+    renderStatOverview(ctx);
+    if (ctx.mode === 'daily') renderTrendDaily(ctx);
+    else renderTrendMonthly(ctx);
 
-    const list = monthList.filter(t => t.type === statType);
+    const list = ctx.list.filter(t => t.type === statType);
     const total = list.reduce((s, t) => s + t.amount, 0);
     const map = new Map();
     list.forEach(t => {
@@ -398,7 +568,7 @@
     });
     const entries = [...map.entries()].sort((a, b) => b[1].amount - a[1].amount);
 
-    $('#donutTitle').textContent = `Cơ cấu ${statType === 'chi' ? 'chi tiêu' : 'thu nhập'} theo danh mục — ${monthText(viewMonth).toLowerCase()}`;
+    $('#donutTitle').textContent = `Cơ cấu ${statType === 'chi' ? 'chi tiêu' : 'thu nhập'}`;
     $('#donutTotal').textContent = money(total);
 
     let acc = 0;
@@ -419,41 +589,7 @@
           <div class="bar"><div style="width:${p}%;background:${c}"></div></div></div>
           <div class="val">${num(v.amount)}<small>${p.toFixed(1).replace('.', ',')}%</small></div></button>`;
       }).join('')
-      : `<p class="hint" style="text-align:center">Chưa có dữ liệu ${statType === 'chi' ? 'chi tiêu' : 'thu nhập'} trong tháng này.</p>`;
-
-    // 6 tháng gần nhất
-    const months = [];
-    for (let i = 5; i >= 0; i--) months.push(shiftMonth(viewMonth, -i));
-    const ms = months.map(m => ({ m, ...sumOf(txOfMonth(m)) }));
-    const max = Math.max(1, ...ms.map(x => Math.max(x.thu, x.chi)));
-    $('#monthBars').innerHTML = ms.map(x => {
-      const [, mm] = x.m.split('-');
-      return `<div class="bar-group ${x.m === viewMonth ? 'current' : ''}">
-        <div class="b thu" style="height:${x.thu / max * 100}%" title="Thu ${num(x.thu)}">${x.thu ? `<span class="bv">${shortMoney(x.thu)}</span>` : ''}</div>
-        <div class="b chi" style="height:${x.chi / max * 100}%" title="Chi ${num(x.chi)}">${x.chi ? `<span class="bv">${shortMoney(x.chi)}</span>` : ''}</div>
-        <span class="lbl">T${Number(mm)}</span></div>`;
-    }).join('');
-    const tot = ms.reduce((a, x) => ({ thu: a.thu + x.thu, chi: a.chi + x.chi }), { thu: 0, chi: 0 });
-    $('#monthTable').innerHTML = `<tr><th>Tháng</th><th>Thu</th><th>Chi</th><th>Còn lại</th></tr>`
-      + ms.map(x => `<tr><td>${monthText(x.m).replace('Tháng ', 'T')}</td><td class="thu-text">${num(x.thu)}</td><td class="chi-text">${num(x.chi)}</td><td>${x.bal < 0 ? '−' : ''}${num(Math.abs(x.bal))}</td></tr>`).join('')
-      + `<tr><th>Cộng 6 tháng</th><th class="thu-text">${num(tot.thu)}</th><th class="chi-text">${num(tot.chi)}</th><th>${tot.thu - tot.chi < 0 ? '−' : ''}${num(Math.abs(tot.thu - tot.chi))}</th></tr>`;
-
-    // Chi theo ngày
-    const perDay = new Array(nd).fill(0);
-    monthList.forEach(t => { if (t.type === 'chi') perDay[Number(t.date.slice(8, 10)) - 1] += t.amount; });
-    const dmax = Math.max(1, ...perDay);
-    $('#dayBars').innerHTML = perDay.map((v, i) =>
-      `<div class="${v ? '' : 'zero'}" style="height:${v ? Math.max(v / dmax * 100, 3) : 1}%" title="Ngày ${i + 1}: ${num(v)} đ"></div>`).join('');
-    const totalChi = perDay.reduce((a, b) => a + b, 0);
-    const curMonth = monthOf(todayISO());
-    const nDays = viewMonth === curMonth ? new Date().getDate() : nd;
-    if (totalChi) {
-      const maxIdx = perDay.indexOf(Math.max(...perDay));
-      $('#dayHint').innerHTML = `Chi nhiều nhất: <b>ngày ${maxIdx + 1}</b> (${money(perDay[maxIdx])}).<br>`
-        + `Trung bình mỗi ngày: <b>${money(totalChi / nDays)}</b> (tổng ${money(totalChi)} ÷ ${nDays} ngày).`;
-    } else {
-      $('#dayHint').textContent = 'Chưa có khoản chi nào trong tháng này.';
-    }
+      : `<p class="hint center">Chưa có dữ liệu ${statType === 'chi' ? 'chi tiêu' : 'thu nhập'} trong kỳ này.</p>`;
   }
 
   // ================== TAB CÀI ĐẶT ==================
@@ -766,12 +902,13 @@
   function switchTab(name) {
     $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
     $$('.bottom-nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-    $('#fab').style.display = name === 'settings' ? 'none' : '';
+    $('#fab').style.display = name === 'home' ? '' : 'none';
     window.scrollTo({ top: 0 });
   }
 
   function changeMonth(ym) {
     viewMonth = ym;
+    statYear = Number(ym.slice(0, 4));
     $('#exportFrom').value = ''; $('#exportTo').value = '';
     renderAll();
   }
@@ -805,6 +942,11 @@
     renderHome();
   });
   $('#limitCard').addEventListener('click', (e) => {
+    if (e.target.closest('[data-toggle-limits]')) {
+      limitExpanded = !limitExpanded;
+      renderLimitCard();
+      return;
+    }
     const go = e.target.closest('[data-goto]');
     if (go) { switchTab(go.dataset.goto); return; }
     const row = e.target.closest('.limit-row[data-cat]');
@@ -818,7 +960,7 @@
   $('#catBreakdown').addEventListener('click', (e) => {
     const row = e.target.closest('.cat-row[data-cat]'); if (!row) return;
     $('#typeFilter').value = row.dataset.type || 'all';
-    $('#scopeFilter').value = 'month';
+    $('#scopeFilter').value = statPeriod === 'month' ? 'month' : 'all';
     catFilter = row.dataset.cat;
     switchTab('home');
     renderHome();
@@ -842,6 +984,34 @@
   $('#txList').addEventListener('click', (e) => {
     const b = e.target.closest('.tx');
     if (b) openSheet(txs.find(t => t.id === b.dataset.id));
+  });
+
+  $('#statPeriodSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    statPeriod = b.dataset.period;
+    trendView = 'chart';
+    renderStats();
+  });
+  $('#monthPresets').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-n]'); if (!b) return;
+    statMonths = Number(b.dataset.n);
+    $('#customMonthsInput').value = statMonths;
+    renderStats();
+  });
+  $('#customMonthsInput').addEventListener('change', (e) => {
+    const v = Math.max(2, Math.min(36, Math.round(Number(e.target.value) || 6)));
+    statMonths = v;
+    e.target.value = v;
+    renderStats();
+  });
+  $('#prevYear').addEventListener('click', () => { statYear--; renderStats(); });
+  $('#nextYear').addEventListener('click', () => { statYear++; renderStats(); });
+  $('#statFrom').addEventListener('change', (e) => { if (e.target.value) { statFrom = e.target.value; renderStats(); } });
+  $('#statTo').addEventListener('change', (e) => { if (e.target.value) { statTo = e.target.value; renderStats(); } });
+  $('#trendViewSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    trendView = b.dataset.view;
+    renderStats();
   });
 
   $('#statTypeSeg').addEventListener('click', (e) => {
@@ -955,8 +1125,9 @@
   }
 
   setFormType('chi');
+  const [startTab, startSub] = location.hash.slice(1).split(':');
+  if (['month', 'months', 'year', 'custom'].includes(startSub)) statPeriod = startSub;
   renderAll();
-  const startTab = location.hash.slice(1);
   if (['home', 'stats', 'settings'].includes(startTab)) switchTab(startTab);
   if (startTab === 'add') openSheet(null);
 })();
