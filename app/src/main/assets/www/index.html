@@ -64,6 +64,18 @@
     <!-- ===== TAB THỐNG KÊ ===== -->
     <section id="tab-stats" class="tab">
       <div class="card">
+        <h3 class="card-title" id="tcOverviewTitle">Biểu đồ so sánh Thu – Chi</h3>
+        <div id="thuChiOverview"></div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title" id="flowTitle">Diễn biến Thu – Chi lũy kế trong tháng <small>(đơn vị: đồng)</small></h3>
+        <div class="legend"><span class="dot thu"></span>Thu tích lũy <span class="dot chi"></span>Chi tích lũy</div>
+        <div class="svg-chart" id="flowChart"></div>
+        <p class="hint" id="flowHint"></p>
+      </div>
+
+      <div class="card">
         <div class="segmented" id="statTypeSeg">
           <button data-type="chi" class="active">Chi tiêu</button>
           <button data-type="thu">Thu nhập</button>
@@ -112,6 +124,23 @@
       </div>
 
       <div class="card">
+        <h3 class="card-title">💾 Sao lưu & Nhập dữ liệu offline</h3>
+        <p class="hint">Dữ liệu lưu ngay trên điện thoại (không cần mạng). Bạn có thể xuất ra file <b>Excel (.xlsx)</b> để lưu trữ, tự điền thêm giao dịch rồi nạp ngược lại vào app bất cứ lúc nào.</p>
+        <div class="segmented" id="importModeSeg">
+          <button type="button" data-mode="merge" class="active">Gộp thêm (tránh trùng)</button>
+          <button type="button" data-mode="replace">Thay thế toàn bộ</button>
+        </div>
+        <button class="btn primary block" id="importExcelBtn">📥 Thêm dữ liệu từ file Excel (.xlsx)</button>
+        <input type="file" id="importExcelFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+        <button class="btn outline block" id="downloadTemplateBtn">📄 Tải file Excel mẫu để tự điền</button>
+        <hr class="divider">
+        <button class="btn outline block" id="backupBtn">Tải file sao lưu (.json)</button>
+        <button class="btn outline block" id="restoreBtn">Khôi phục từ file sao lưu (.json)</button>
+        <input type="file" id="restoreFile" accept=".json,application/json" hidden>
+        <button class="btn danger block" id="clearBtn">Xóa toàn bộ dữ liệu</button>
+      </div>
+
+      <div class="card">
         <h3 class="card-title">🏷️ Danh mục</h3>
         <div class="segmented" id="catTypeSeg">
           <button data-type="chi" class="active">Chi tiêu</button>
@@ -123,15 +152,6 @@
           <input type="text" id="newCatName" maxlength="30" placeholder="Tên danh mục mới">
           <button class="btn primary" id="addCatBtn">Thêm</button>
         </div>
-      </div>
-
-      <div class="card">
-        <h3 class="card-title">💾 Sao lưu dữ liệu</h3>
-        <p class="hint">Dữ liệu chỉ lưu trên điện thoại này. Nên sao lưu định kỳ để tránh mất dữ liệu khi xóa trình duyệt hoặc đổi máy.</p>
-        <button class="btn outline block" id="backupBtn">Tải file sao lưu (.json)</button>
-        <button class="btn outline block" id="restoreBtn">Khôi phục từ file sao lưu</button>
-        <input type="file" id="restoreFile" accept=".json,application/json" hidden>
-        <button class="btn danger block" id="clearBtn">Xóa toàn bộ dữ liệu</button>
       </div>
 
       <div class="card">
@@ -187,6 +207,7 @@
   <div class="toast" id="toast"></div>
 
   <script src="xlsx-writer.js"></script>
+  <script src="xlsx-reader.js"></script>
   <script src="export-excel.js"></script>
   <script src="app.js"></script>
 </body>

@@ -198,14 +198,33 @@ main { max-width: 640px; margin: 0 auto; padding: 12px; }
 .cat-row .val { text-align: right; font-size: 14px; font-weight: 600; }
 .cat-row .val small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; }
 
+/* ---------- Biểu đồ Thu – Chi tổng quan & đường lũy kế ---------- */
+.tc-row { margin-bottom: 10px; }
+.tc-row-head { display: flex; justify-content: space-between; font-size: 13.5px; margin-bottom: 4px; }
+.tc-row-head b { font-size: 14px; }
+.tc-track { height: 14px; background: var(--bg); border-radius: 999px; overflow: hidden; }
+.tc-fill { height: 100%; border-radius: 999px; transition: width .4s; min-width: 2px; }
+.tc-fill.thu { background: linear-gradient(90deg, #16a34a, #22c55e); }
+.tc-fill.chi { background: linear-gradient(90deg, #dc2626, #f87171); }
+.tc-fill.bal { background: linear-gradient(90deg, #0f766e, #06b6d4); }
+.tc-fill.neg { background: linear-gradient(90deg, #991b1b, #dc2626); }
+.tc-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.tc-kpi { background: #f8fafc; border: 1px solid var(--line); border-radius: 12px; padding: 9px 11px; }
+.tc-kpi small { display: block; color: var(--muted); font-size: 12px; }
+.tc-kpi b { font-size: 16px; }
+.svg-chart { width: 100%; overflow: hidden; }
+.svg-chart svg { width: 100%; height: auto; display: block; }
+.divider { border: 0; border-top: 1px dashed var(--line); margin: 12px 0; }
+
 /* ---------- Biểu đồ cột ---------- */
 .legend { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
 .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-left: 6px; }
 .dot.thu { background: var(--thu); } .dot.chi { background: var(--chi); }
-.bars { display: flex; align-items: flex-end; justify-content: space-between; height: 160px; gap: 6px; padding-bottom: 22px; position: relative; border-bottom: 1px solid var(--line); }
+.bars { display: flex; align-items: flex-end; justify-content: space-between; height: 172px; gap: 6px; padding-top: 18px; padding-bottom: 22px; position: relative; border-bottom: 1px solid var(--line); }
 .bar-group { flex: 1; display: flex; align-items: flex-end; justify-content: center; gap: 3px; height: 100%; position: relative; }
-.bar-group .b { width: 40%; max-width: 18px; border-radius: 5px 5px 0 0; min-height: 2px; transition: height .4s; }
+.bar-group .b { width: 42%; max-width: 18px; border-radius: 5px 5px 0 0; min-height: 2px; transition: height .4s; position: relative; }
 .bar-group .b.thu { background: var(--thu); } .bar-group .b.chi { background: var(--chi); }
+.bar-group .b .bv { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font-size: 9.5px; color: var(--muted); white-space: nowrap; margin-bottom: 2px; }
 .bar-group .lbl { position: absolute; bottom: -20px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .bar-group.current .lbl { color: var(--primary); font-weight: 700; }
 .mini-table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
